@@ -2,3 +2,5 @@
 exileb.orig
 exilemc.orig
 exilesr.orig
+.claude/
+__pycache__/
