@@ -1,4 +1,4 @@
-#!env python
+#!/usr/bin/env python3
 import sys,argparse,struct,textwrap,os,os.path
 emacs=os.getenv("EMACS") is not None
 
@@ -17,7 +17,7 @@ except ImportError: pass
 def fatal(str):
     sys.stderr.write("FATAL: %s"%str)
     if str[-1]!='\n': sys.stderr.write("\n")
-    
+
     if emacs: raise RuntimeError
     else: sys.exit(1)
 
@@ -28,7 +28,7 @@ g_verbose=False
 
 def v(str):
     global g_verbose
-    
+
     if g_verbose:
         sys.stdout.write(str)
         sys.stdout.flush()
@@ -95,7 +95,7 @@ class Disc:
         self.num_sides=num_sides
         self.num_tracks=num_tracks
         self.num_sectors=num_sectors
-        self.data=[ord(x) for x in data]
+        self.data=list(data)
 
     def read(self,
              side,
@@ -177,7 +177,7 @@ def main(options):
 
     # Load the image
     with open(options.fname,"rb") as f: image=Disc(num_sides,80,10,f.read())
-    
+
     for side in range(num_sides):
         drive=side*2
 
@@ -190,7 +190,7 @@ def main(options):
 
         for file_idx in range(num_files):
             offset=8+file_idx*8
-            
+
             name=image.read_string(side,0,0,offset,7).rstrip()
             dir=image.read(side,0,0,offset+7)
 
@@ -219,10 +219,10 @@ def main(options):
             # Grab contents of this file
             contents=[]
             for i in range(length):
-                byte_sector=start+i/256
+                byte_sector=start+i//256
                 byte_offset=i%256
-                
-                contents.append(image.read(side,byte_sector/10,byte_sector%10,byte_offset))
+
+                contents.append(image.read(side,byte_sector//10,byte_sector%10,byte_offset))
 
             # Does it look like it could be a BASIC program?
             basic=False
@@ -247,9 +247,9 @@ def main(options):
 
                     if contents[i+3]==0:
                         break
-                    
+
                     i+=contents[i+3]#skip rest of line
-                    
+
 
             # *INFO
             v("%s.%-7s %c %08X %08X %08X (T%d S%d)%s\n"%(dir,
@@ -258,12 +258,12 @@ def main(options):
                                                          load,
                                                          exec_,
                                                          length,
-                                                         start/10,
+                                                         start//10,
                                                          start%10,
                                                          " (BASIC)" if basic else ""))
 
             #
-            contents_str="".join([chr(x) for x in contents])
+            contents_bytes=bytes(contents)
 
             # Write 65link copy.
             sfl_folder=os.path.join(dest_dir,"%d"%drive)
@@ -271,46 +271,41 @@ def main(options):
             sfl_file_name="%s%s"%(convert_to_65link_char.get(dir,dir),
                                   "".join([convert_to_65link_char.get(c,c) for c in name]))
 
-            f=open(os.path.join(sfl_folder,
-                                sfl_file_name)+".lea","wb")
-            f.write(struct.pack("<III",load,exec_,8 if locked else 0))
-            f.close()
+            with open(os.path.join(sfl_folder,sfl_file_name)+".lea","wb") as f:
+                f.write(struct.pack("<III",load,exec_,8 if locked else 0))
 
-            f=open(os.path.join(sfl_folder,
-                                sfl_file_name),"wb")
-            f.write(contents_str)
-            f.close()
+            with open(os.path.join(sfl_folder,sfl_file_name),"wb") as f:
+                f.write(contents_bytes)
 
             # Write PC copy.
             if basic:
                 raw_folder=os.path.join(dest_dir,"raw/%d"%drive)
                 mkdir(raw_folder)
-                
+
                 raw_file_name="%s.%s"%(convert_to_windows(dir),
                                        convert_to_windows(name))
-                
-                decoded=BBCBasicToText.Decode(contents_str)
+
+                decoded=BBCBasicToText.Decode(contents_bytes)
                 for wrap in [False]:
                     ext=".wrap.txt" if wrap else ".txt"
-                    f=open(os.path.join(raw_folder,
-                                        "%s%s"%(raw_file_name,ext)),
-                           "wb")
-                    # Produce output like the BASIC Editor (readability
-                    # not guaranteed)
-                    for num,text in decoded:
-                        wrapped=textwrap.wrap(text,64 if wrap else 65536)
-                        num_text="%5d "%num
-                        for i in range(len(wrapped)):
-                            print>>f,"%s%s"%(num_text if i==0 else " "*len(num_text),
-                                             wrapped[i])
-                    f.close()
+                    with open(os.path.join(raw_folder,
+                                           "%s%s"%(raw_file_name,ext)),
+                              "w") as f:
+                        # Produce output like the BASIC Editor (readability
+                        # not guaranteed)
+                        for num,text in decoded:
+                            wrapped=textwrap.wrap(text,64 if wrap else 65536)
+                            num_text="%5d "%num
+                            for i in range(len(wrapped)):
+                                print("%s%s"%(num_text if i==0 else " "*len(num_text),
+                                              wrapped[i]),file=f)
 
 ##########################################################################
 ##########################################################################
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description="make 65link folder from BBC disk image")
-    
+
     parser.add_argument("-v",
                         "--verbose",
                         action="store_true",
@@ -325,7 +320,7 @@ if __name__=="__main__":
                             "--basic",
                             action="store_true",
                             help="find tokenized BASIC source files and save text copies")
-                        
+
     parser.add_argument("-d",
                         "--dest-dir",
                         default=None,
@@ -341,7 +336,7 @@ if __name__=="__main__":
     options=parser.parse_args(args)
 
     if not can_convert_basic: options.basic=False
-    
+
     main(options)
-    
+
 #auto_convert("Z:\\beeb\\beebcode\\A5022201.DSD",True)

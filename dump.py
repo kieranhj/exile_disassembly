@@ -1,4 +1,4 @@
-#!/usr/bin/python
+#!/usr/bin/env python3
 import argparse,sys,glob
 
 ##########################################################################
@@ -12,13 +12,13 @@ def dump(f,options):
     while 1:
         row=f.read(options.cols)
 
-        if row=="":
+        if not row:
             break
 
         line="%08X: %s  %s\n"%(offset+options.base,
-                               " ".join(["%02X"%ord(row[i]) if i<len(row) else "  " for i in cols]),
-                               "".join([(row[i] if ord(row[i])>=32 and ord(row[i])<=126 else ".") if i<len(row) else " " for i in cols]))
-        
+                               " ".join(["%02X"%row[i] if i<len(row) else "  " for i in cols]),
+                               "".join([(chr(row[i]) if 32<=row[i]<=126 else ".") if i<len(row) else " " for i in cols]))
+
         sys.stdout.write(line)
 
         offset+=options.cols
@@ -36,10 +36,10 @@ def main(options):
     #     sys.exit(1)
 
     try:
-        if options.file=="-": dump(sys.stdin,options)
+        if options.file=="-": dump(sys.stdin.buffer,options)
         else:
             with open(options.file,"rb") as f: dump(f,options)
-    except IOError,e:
+    except IOError as e:
         if e.errno==32:
             # Broken pipe. Just ignore this.
             pass
@@ -55,7 +55,7 @@ def auto_int(x): return int(x,0)
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
 
-    parser.add_argument("-c","--cols",dest="cols",metavar="COLS",default=16,help="set number of columns to COLS")
+    parser.add_argument("-c","--cols",dest="cols",metavar="COLS",default=16,type=int,help="set number of columns to COLS")
     parser.add_argument("-b","--base",default=0,type=auto_int,help="base address for offsets")
     parser.add_argument("file",metavar="FILE",help="file to dump")
 
