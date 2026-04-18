@@ -4,3 +4,5 @@ exilemc.orig
 exilesr.orig
 .claude/
 __pycache__/
+tools/mapview/generator_tables.py
+tools/mapview/data/
