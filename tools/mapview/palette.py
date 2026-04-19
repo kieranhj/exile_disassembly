@@ -18,20 +18,30 @@ from typing import Tuple
 
 import generator_tables as T
 
-# BBC Mode 2 logical -> physical mapping under the stock palette.
-# Each logical colour is a 3-bit physical index for the
-# RGB-ordering of the Video ULA; for the eyeball check we simply
-# map logical 0..7 to concrete RGB triples that look similar to
-# the BBC default palette.
-BBC_LOGICAL_RGB = [
-    (0,   0,   0),     # 0 black
-    (255, 0,   0),     # 1 red
-    (0,   255, 0),     # 2 green
-    (255, 255, 0),     # 3 yellow
-    (0,   0,   255),   # 4 blue
-    (255, 0,   255),   # 5 magenta
+# BBC Mode 2 has eight physical colours: black, red, green,
+# yellow, blue, magenta, cyan, white. Logicals 0-7 map to those
+# directly under the default palette. Logicals 8-15 are
+# "flashing" colours that alternate between a primary and its
+# complement at 2Hz. For a static render we show one of the two.
+# Exile programs the Video ULA palette per area so a logical
+# colour can remap to any of the eight physicals; this module
+# uses the default mapping.
+BBC_PHYSICAL_RGB = [
+    (0,     0,   0),   # 0 black
+    (255,   0,   0),   # 1 red
+    (0,   255,   0),   # 2 green
+    (255, 255,   0),   # 3 yellow
+    (0,     0, 255),   # 4 blue
+    (255,   0, 255),   # 5 magenta
     (0,   255, 255),   # 6 cyan
     (255, 255, 255),   # 7 white
+]
+
+# Static render of flashing colours: pick one of the two primaries.
+# Default BBC flashing pairs: (0,7) (1,6) (2,5) (3,4) (4,3) (5,2) (6,1) (7,0).
+# We show the first colour of each pair.
+BBC_LOGICAL_RGB = BBC_PHYSICAL_RGB + [
+    BBC_PHYSICAL_RGB[i] for i in (0, 1, 2, 3, 4, 5, 6, 7)
 ]
 
 
@@ -157,40 +167,43 @@ def resolve_tile_palette_byte(square_sprite: int,
     return a & 0xFF
 
 
+def decode_mode2_pixel_pair(b: int) -> Tuple[int, int]:
+    """A BBC Mode 2 byte encodes two 4-bit pixels with interleaved
+    bits. Left pixel is bits 7,5,3,1 (MSB-first). Right pixel is
+    bits 6,4,2,0. Return (left_logical, right_logical)."""
+    left = ((((b >> 7) & 1) << 3) | (((b >> 5) & 1) << 2)
+            | (((b >> 3) & 1) << 1) | ((b >> 1) & 1))
+    right = ((((b >> 6) & 1) << 3) | (((b >> 4) & 1) << 2)
+             | (((b >> 2) & 1) << 1) | ((b >> 0) & 1))
+    return left, right
+
+
 def decode_palette_byte(palette_byte: int) -> Tuple[int, int, int, int]:
     """Given a `this_object_palette` value, return the four 2-bit
     sprite-pixel-index -> BBC logical colour slots.
 
-    Returns (bg, pair_right, pair_left, primary) as logical colours
-    in the range 0..7 (some Mode-2-specific combinations yield 0..15
-    via pixel_table but we treat them as logical here).
+    Returns (bg, pair_right, pair_left, primary) as 4-bit logical
+    colours (range 0..15).
+
+    - The *primary* is the top nibble of palette_byte directly.
+    - The *pair* comes from palette_value_to_pixel_lookup[low nibble];
+      that entry is itself a BBC Mode 2 pixel pair, so its two
+      logical colours must be extracted via the Mode 2 bit
+      interleaving — NOT as high/low nibbles.
     """
-    primary_idx = (palette_byte >> 4) & 0x0F
+    primary_logical = (palette_byte >> 4) & 0x0F
     pair_idx = palette_byte & 0x0F
-
-    primary = T.pixel_table[primary_idx]
     pair_byte = T.palette_value_to_pixel_lookup[pair_idx]
-
-    # pixel_table entry encodes a Mode 2 byte whose two pixels both
-    # show the chosen logical colour. The logical colour index
-    # matches the 4-bit primary_idx (since pixel_table is sorted by
-    # colour index in the source).
-    primary_colour = primary_idx & 0x07
-
-    # palette_value_to_pixel_lookup entry format: high nibble is the
-    # logical colour of pixel 2 (pair-left); low nibble is pixel 1
-    # (pair-right). Extract them.
-    pair_left = (pair_byte >> 4) & 0x07
-    pair_right = pair_byte & 0x07
-
-    return 0, pair_right, pair_left, primary_colour
+    pair_left, pair_right = decode_mode2_pixel_pair(pair_byte)
+    return 0, pair_right, pair_left, primary_logical
 
 
 def resolve_tile_colours(square_sprite: int,
                          square_orientation: int,
                          sx: int, sy: int) -> Tuple[Tuple[int, int, int], ...]:
     """End-to-end: return 4 RGB triples for the given tile's palette
-    (indexed by 2-bit sprite pixel value 0..3)."""
+    (indexed by 2-bit sprite pixel value 0..3). Uses the default
+    BBC palette; each logical colour maps to its physical."""
     pal_byte = resolve_tile_palette_byte(square_sprite, square_orientation,
                                          sx, sy)
     slots = decode_palette_byte(pal_byte)

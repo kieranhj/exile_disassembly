@@ -75,12 +75,17 @@ def sprite_geometry(sprite_id: int) -> SpriteGeometry:
     off_b = T.sprite_offset_b_lookup[sprite_id]
 
     # Width: top nibble of w_byte, raw bit 0 is the h-flip-invert.
+    # The plotter stores `this_sprite_width = w_byte & $F0` (i.e.
+    # width in 1/16-pixel units; divide by 16 for pixel count).
     width = (w_byte >> 4) & 0x0F
     hflip_default = bool(w_byte & 1)
 
     # Height: top 5 bits of h_byte, bit 0 is the v-flip-invert.
+    # The plotter stores `this_sprite_height = h_byte & $F8` in
+    # 1/8-pixel units; divide by 8 for pixel count.
     height = (h_byte >> 3) & 0x1F
     vflip_default = bool(h_byte & 1)
+    height_raw = h_byte & 0xF8    # as stored by the plotter
 
     # --- X: byte offset within an atlas row -----------------
     # Reproduce lines 2213-2219: two ASL+ADC-#$00 (rotate-left-1
@@ -94,12 +99,11 @@ def sprite_geometry(sprite_id: int) -> SpriteGeometry:
     pixel_x = byte_offset * 4 + extra_x
 
     # --- Y: char-row-interleaved address, see comment block -
-    # Inputs to the plotter: A = this_sprite_height if not V-flipped,
-    # else A = 0. We use the sprite's default orientation — the
-    # `v` bit from height_lookup says whether the stored data is
-    # already flipped. For vflip_default=False, A = height; for
-    # True, A = 0.
-    start_a = 0 if vflip_default else height
+    # Plotter: A = this_sprite_height (raw, not shifted) if not
+    # V-flipped, else A = 0. The `v` bit from height_lookup inverts
+    # the default: for vflip_default=False we render the sprite
+    # data as stored; the address calc starts from height_raw.
+    start_a = 0 if vflip_default else height_raw
     # CLC; ADC this_sprite_b; ADC #$00.  C enters as 0.
     y = (start_a + off_b) & 0xFF
     # Two ASL + ADC-#$00 pairs = rotate-left-by-2.

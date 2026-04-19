@@ -33,43 +33,43 @@ WORLD_TILES = 256
 WORLD_PX = TILE_PX * WORLD_TILES  # 2048
 
 
-def _sprite_pixels_rgb(square_sprite: int, square_orientation: int,
-                       sx: int, sy: int,
-                       atlas: np.ndarray) -> np.ndarray:
-    """Return an (h, w, 3) RGB array for the given square's
-    resolved object sprite. Applies the sprite's default flip bits
-    and the square orientation's flip bits. Returns an empty array
-    if the sprite has zero extent."""
-    # Map square sprite to object sprite.
+def _sprite_pixels(square_sprite: int, square_orientation: int,
+                   sx: int, sy: int,
+                   atlas: np.ndarray):
+    """Return (rgb, mask) pair. `rgb` is an (h, w, 3) uint8 image of
+    the sprite's resolved object sprite. `mask` is an (h, w) bool
+    array: True where a pixel should be drawn (i.e. the sprite's
+    2-bit index is not 0, which is the slot reserved as
+    transparent in Exile's plotter).
+    """
     lookup = T.background_sprite_lookup[square_sprite & 0x3F]
     object_sprite = lookup & 0x7F
     sprite_vflip_from_lookup = bool(lookup & 0x80)
 
     g = sprite_geometry(object_sprite)
     if g.width == 0 or g.height == 0:
-        return np.zeros((0, 0, 3), dtype=np.uint8)
+        return None, None
 
     indices = decode_sprite(object_sprite, atlas)
     if indices.size == 0:
-        return np.zeros((0, 0, 3), dtype=np.uint8)
+        return None, None
 
-    # Resolve palette for this tile.
     colours = resolve_tile_colours(square_sprite, square_orientation, sx, sy)
-
-    # Build RGB via palette lookup.
     rgb = np.zeros((indices.shape[0], indices.shape[1], 3), dtype=np.uint8)
     for idx, rgbv in enumerate(colours):
         rgb[indices == idx] = rgbv
+    mask = indices != 0
 
-    # Apply default h-flip from width lookup XOR orientation h-flip.
     hflip = bool(g.hflip_default) ^ bool(square_orientation & 0x80)
     vflip = (bool(g.vflip_default) ^ sprite_vflip_from_lookup
              ^ bool(square_orientation & 0x40))
     if hflip:
         rgb = rgb[:, ::-1]
+        mask = mask[:, ::-1]
     if vflip:
         rgb = rgb[::-1, :]
-    return rgb
+        mask = mask[::-1, :]
+    return rgb, mask
 
 
 def render_world(verbose: bool = True) -> dict:
@@ -104,9 +104,9 @@ def render_world(verbose: bool = True) -> dict:
             }
 
             # Compose the object-sprite RGB into the world image.
-            rgb = _sprite_pixels_rgb(tile.sprite, tile.orientation,
-                                     sx, sy, atlas)
-            if rgb.size == 0:
+            rgb, mask = _sprite_pixels(tile.sprite, tile.orientation,
+                                       sx, sy, atlas)
+            if rgb is None:
                 continue
 
             # Anchor at (sx*TILE_PX, sy*TILE_PX) top-left. Clip the
@@ -114,17 +114,13 @@ def render_world(verbose: bool = True) -> dict:
             px = sx * TILE_PX
             py = sy * TILE_PX
             h, w = rgb.shape[:2]
-            # Clip to world bounds.
             h_eff = min(h, WORLD_PX - py)
             w_eff = min(w, WORLD_PX - px)
             if h_eff <= 0 or w_eff <= 0:
                 continue
-            # Blit: only pixels where the sprite is non-background
-            # (i.e. not the RGB of palette slot 0). For simplicity
-            # treat "exactly (0, 0, 0)" as transparent.
-            sub = rgb[:h_eff, :w_eff]
-            mask = np.any(sub != (0, 0, 0), axis=-1)
-            world[py:py + h_eff, px:px + w_eff][mask] = sub[mask]
+            sub_rgb = rgb[:h_eff, :w_eff]
+            sub_mask = mask[:h_eff, :w_eff]
+            world[py:py + h_eff, px:px + w_eff][sub_mask] = sub_rgb[sub_mask]
 
         if verbose and (sy + 1) % 32 == 0:
             print(f"  row {sy + 1}/{WORLD_TILES}")
