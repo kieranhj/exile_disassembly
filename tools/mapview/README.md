@@ -26,8 +26,20 @@ picks up the regenerated files automatically.
 - `generator.py` — Python port of `calculate_background` and
   `determine_background`. Pure function of `(square_x, square_y)`.
 - `test_generator.py` — hand-traced regression tests.
-- `sprites.py` — sprite pixel decoder *(not yet implemented)*.
-- `palette.py` — palette resolver *(not yet implemented)*.
+- `sprites.py` — sprite pixel decoder.
+- `palette.py` — palette resolver.
+- `dump_atlas.py` — debug script; renders the full sprite atlas
+  and a handful of sample sprites to `data/*.png`.
 - `render_world.py` — pre-renders the full world to
-  `data/world.png` *(not yet implemented)*.
-- `viewer.py` — pygame UI *(not yet implemented)*.
+  `data/world.png` plus provenance and metadata.
+- `viewer.py` — pygame UI with pan/zoom, overlays, tile inspector.
+
+## Controls
+
+- **Middle-mouse drag** or **arrow keys** — pan
+- **Mouse wheel** — zoom (1×–16×, integer steps, centred on cursor)
+- **P** — toggle provenance tint (procedural / mapped / authored /
+  fallback / literal)
+- **G** — toggle tile gridlines (visible at ≥4× zoom)
+- **S** — save a screenshot to `data/screenshot_NN.png`
+- **Esc** — quit
