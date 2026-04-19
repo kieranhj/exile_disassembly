@@ -43,6 +43,8 @@ TABLES = [
     ("wall_palette_four_lookup", 10),
     ("wall_palette_three_lookup", 4),
     ("water_level_by_x_range", None),
+    ("water_level_low_by_x_range", None),
+    ("x_ranges", None),
 ]
 
 
