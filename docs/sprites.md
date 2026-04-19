@@ -165,10 +165,10 @@ parallel tables at 13251–13307 to get the sprite's geometry:
 
 | Table                     | Line  | Encoding          | Meaning |
 | ------------------------- | ----- | ----------------- | ------- |
-| `sprite_width_lookup`     | 13251 | `%wwww000h`       | Width pixels = `%wwww + 1` (per comment at 13253–13255). Bit 0 (`h`) inverts the sprite's horizontal flip. |
-| `sprite_height_lookup`    | 13270 | `%hhhhh00v`       | Height pixels = `%hhhhh + 1`. Bit 0 (`v`) inverts vertical flip. |
-| `sprite_offset_a_lookup`  | 13287 | byte              | Starting X offset into the sprite pixel data. |
-| `sprite_offset_b_lookup`  | 13298 | byte              | Starting Y offset into the sprite pixel data. |
+| `sprite_width_lookup`     | 13251 | `%wwww000h`       | Width in pixels. The source comment at 13253–13255 says "1 + %wwww"; the plotter's loop at 2406 actually iterates only `%wwww` pixels (`LSR A` ×4 with no +1). Both interpretations are in the codebase — use `%wwww` if you're matching the plotter's drawn region; the BBC BASIC extractor at `tools/$.EXSPRS2` uses `1 + %wwww` to lay out its preview grid. Bit 0 (`h`) inverts the sprite's horizontal flip. |
+| `sprite_height_lookup`    | 13270 | `%hhhhh00v`       | Height in pixels, same `+1` ambiguity. `lines_in_sprite` at 2441 is set from `this_sprite_height >> 3` with no +1. Bit 0 (`v`) inverts vertical flip. |
+| `sprite_offset_a_lookup`  | 13287 | bits packed       | Used to compute the sprite's atlas-X coordinate via a bit-permutation; see *Atlas layout* below. |
+| `sprite_offset_b_lookup`  | 13298 | bits packed       | Used to compute the sprite's atlas-Y coordinate via a bit-permutation; see *Atlas layout* below. |
 
 Bundling the flip-invert bits into the geometry bytes is a tight
 pack: the 6502 can extract them with a single `LSR` or `ROR` off the
@@ -195,15 +195,60 @@ the horizontal flip decision and bit 6 the vertical flip, written
 to `this_sprite_flipping_flags` (`$63`/`$64`) and used throughout the
 plot phase.
 
+### Atlas layout
+
+`.sprite_data` (13168) is **2592 bytes** long, ending at
+`.sprite_width_lookup`. Each byte encodes four pixels, so the
+unpacked atlas is 10368 pixel values arranged as 81 rows × 128
+pixels (32 source bytes per row; row advance is +32, matching
+the plotter's `ADC #$20` between scanlines at 2604). The source
+comment at 13163 — "Sprite data is 128 x 128, 20 bytes per row"
+— is misleading; the real shape is 128 × 81 with a 32-byte
+stride.
+
+For a given sprite ID, its top-left position in the atlas is
+given by the formulas used in `tools/$.EXSPRS2` (the BBC BASIC
+program that produced `tools/exile_sprites.png`). Lines 240–250
+of that program:
+
+```basic
+B% = BD%?I%
+Y% = (B% DIV 8) OR ((B% AND 7) * 32)
+A% = AD%?I%
+X% = (A% DIV 64) OR ((A% AND 7) * 4)
+X% = X% * 4
+X% = X% + ((A% DIV 16) AND 3)
+```
+
+I.e.:
+
+- `atlas_y = (off_b >> 3) | ((off_b & 7) << 5)`
+- `atlas_x = ( ((off_a >> 6) | ((off_a & 7) << 2)) * 4 )
+             + ((off_a >> 4) & 3)`
+
+The plotter derives the same positions via `ROR A; ADC #$00`
+rotate-left-by-2 sequences and bit splits (`AND #%11100000`
+and `AND #%00001111` on the rotated byte) at 2370–2378, but
+reading the BASIC formulas is dramatically less error-prone.
+
 ### Pixel encoding
 
-Each sprite data byte contains four pixels, two bits each:
+Each sprite data byte encodes four 2-bit pixels. Bit layout:
 
 ```
-Byte: A B C D a b c d
-Pixel order (left→right): Aa Bb Cc Dd
-Pixel value for each pair: AB (top-left), ab (bottom-left), etc.
+Bit position:  7 6 5 4 3 2 1 0
+Labels:        A B C D a b c d
+
+Pixel 0 (leftmost)  = Aa = (bit 7, bit 3)  → 2-bit value A*2 + a
+Pixel 1             = Bb = (bit 6, bit 2)
+Pixel 2             = Cc = (bit 5, bit 1)
+Pixel 3 (rightmost) = Dd = (bit 4, bit 0)
 ```
+
+The two bits for each pixel are *interleaved across the byte's
+halves* — top and bottom nibble. This matches the BBC Mode 2
+pixel layout (Mode 2 pixels are also split across nibbles). See
+the comment at 2243 which describes the byte as `ABCDabcd`.
 
 The two bits are an index 0..3 into a *per-sprite* four-colour
 palette:
@@ -261,10 +306,40 @@ commentary block at 2260–2269 is worth reading directly.
 
 `pixel_table` (5067) is a 16-entry map from a logical colour
 0–15 to a Mode 2 byte whose two pixels both show that colour.
-`palette_value_to_pixel_lookup` (1517) is a 16-entry map from a "pair
-index" to a Mode 2 byte encoding two different colours — each source
-comment names the pair, e.g. `$CA` is "yellow bg, black bg" at
-entry 0.
+Useful to the plotter for constructing output bytes; for a
+decoder wanting the logical colour, just take the palette byte's
+high nibble directly.
+
+`palette_value_to_pixel_lookup` (1517) is a 16-entry map from a
+"pair index" to a **BBC Mode 2 pixel pair** encoding two
+logical colours. The two 4-bit colours are packed into one byte
+with **interleaved bits, not high/low nibbles**:
+
+```
+byte bit: 7 6 5 4 3 2 1 0
+           L R L R L R L R
+
+left logical  = bits (7, 5, 3, 1) MSB-first  → 4-bit colour
+right logical = bits (6, 4, 2, 0) MSB-first  → 4-bit colour
+```
+
+E.g. entry 0 = `$CA = %11001010`. Left = `1,0,1,1 = 11`; right =
+`1,0,0,0 = 8`. The source comment "yellow bg, black bg" refers
+to how those two logicals render *in the game's default
+palette* — yellow (logical 3 of the flash pair on 11) and black
+(logical 0 of the flash pair on 8).
+
+Slot 1 (sprite pixel value 1) = pair-right = right logical.
+Slot 2 (sprite pixel value 2) = pair-left = left logical.
+Slot 3 (sprite pixel value 3) = primary = top nibble of palette
+byte (4-bit logical 0..15 directly, no Mode 2 decoding).
+
+Decoding the pair colours as high/low nibbles of the lookup byte
+will produce *different* wrong logicals in most cases — in
+particular, entries like `$CA` or `$C9` split into nibbles give
+only 4 of the 8 bits of each logical and silently alias onto the
+wrong colours. This bug produced a correctly-shaped but
+miscoloured render in the `mapview` tool.
 
 There is **no run-length or row-skip compression** in the sprite
 data itself. The size savings come from the four-index palette (each

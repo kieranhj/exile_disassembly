@@ -512,11 +512,22 @@ The conversion reads `square_sprite` (`$08`) and
 palettes (the `wall_palette_*_lookup` tables at 2803, 2806, 2813),
 and produces:
 
-- a `this_object_sprite` value (a byte into the plotter's sprite
-  table),
-- a `this_object_palette` value (high nibble = primary colour, low
-  nibble = pair index — see `docs/sprites.md` for the details),
+- a `this_object_sprite` value (bottom 7 bits of
+  `background_sprite_lookup[sq]`; top bit of that lookup is for
+  wall-collision geometry only, *not* for plot flipping — the
+  plotter masks it off with `AND #$7F` at 6042),
+- a `this_object_palette` value. Its high nibble is the primary
+  logical colour (0–15, direct) and low nibble is a pair index
+  into `palette_value_to_pixel_lookup` whose entry is a Mode 2
+  pixel pair — see `docs/sprites.md §Pixel encoding` for the
+  bit-interleaving that extracts the two pair logicals,
 - `this_object_flipping_flags` from the orientation bits.
+- per-tile sub-square anchor coordinates
+  `this_object_x_low = 0` or `$F2 - sprite_width_byte` (H-flip)
+  and `this_object_y_low = bg_y_off & $F0` or a V-flip variant
+  involving `sprite_height_lookup[obj] + y_off | $07 ^ $FF`. In
+  256-scale-per-square units; `/ 32` gives the pixel offset
+  within the tile.
 
 The square system therefore uses the same plot pipeline as every
 other object in the game; it differs only in *how* the sprite and
@@ -529,7 +540,7 @@ the *physics* side of the engine needs to know, for each square
 type, what the walkable floor profile looks like — a square can
 contain a ramp, a ceiling spike, a flat floor, a diagonal wedge, or
 be entirely solid. This information lives in `wall_base_y_lookup`
-(258), a 160-byte table addressed by `(square_type, sub_x)` where
+(258), a 168-byte table addressed by `(square_type, sub_x)` where
 the type index is the sprite ID masked down to a small set and the
 sub-x is one of eight positions within the square.
 

@@ -111,13 +111,28 @@ palette indices.
 
 Converts a `this_object_palette` byte into four physical colours.
 
-- High nibble = primary colour index into `pixel_table` (5067).
-- Low nibble = pair index into `palette_value_to_pixel_lookup`
-  (1517), which encodes two further colours.
-- The resulting 4-colour palette is in BBC logical colours 0–7.
-- Logical → physical mapping for v1: the standard Mode 2 default
-  palette (colour N = physical colour N). If screenshots disagree
-  for particular areas, add an area palette lookup later.
+- High nibble is the primary **logical colour** directly (range
+  0..15, the full BBC logical space including flashing colours
+  8..15). `pixel_table` at 5067 is only used by the plotter when
+  building an output byte; for decoding, just take the high
+  nibble.
+- Low nibble is a pair index into `palette_value_to_pixel_lookup`
+  (1517). Each entry is a **BBC Mode 2 pixel pair byte**, not a
+  nibble-packed colour pair — the two logicals are extracted
+  via bit-interleaving: left = bits (7,5,3,1), right = bits
+  (6,4,2,0). See `docs/sprites.md §Pixel encoding` for the bit
+  layout. Extracting as high/low nibbles is wrong and silently
+  aliases to unrelated colours.
+- BBC Mode 2 only has **eight fully-saturated physical colours**.
+  Any other perceived colour ("brown", "orange", "purple",
+  "olive") is a texture pattern of alternating primaries. Don't
+  hand-code mid-tones for logical 0; the dither emerges
+  naturally when the palette slots are decoded correctly.
+- Logical → physical for v1: the standard BBC default
+  palette (logical 0..7 → physical 0..7; 8..15 pick one of the
+  flash pair's primaries). Exile programs the Video ULA
+  per-area, so a full-fidelity render would need the runtime
+  palette — for v1, default mapping is good enough.
 
 Tile palette is a function of `(sprite_sheet_type, square_y)` —
 `wall_palette_zero_lookup` (2803), `wall_palette_four_lookup`
