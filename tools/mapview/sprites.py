@@ -62,63 +62,41 @@ def decode_atlas() -> np.ndarray:
 def sprite_geometry(sprite_id: int) -> SpriteGeometry:
     """Decode the four lookup tables for a single sprite ID.
 
-    Reproduces the plotter's address math at exile.6502:2207-2377.
-    The y-coordinate derivation is non-trivial: the stored byte
-    `stored = rotl(height_or_0 + off_b, 2)` is split into a low
-    nibble (address MSB contribution) and top 3 bits (LSB
-    contribution), and the two combine to give a byte offset into
-    the sprite atlas.
+    Matches the BBC BASIC unpacker in tools/$.EXSPRS2 which is the
+    canonical source for sprite geometry. Lines 220-250 of that
+    program:
+
+        W% = 1 + (WD% DIV 16)       ' width = 1 + wwww
+        H% = 1 + (HD% DIV 8)        ' height = 1 + hhhhh
+        B% = off_b
+        Y% = (B% DIV 8) OR ((B% AND 7) * 32)
+        A% = off_a
+        X% = (A% DIV 64) OR ((A% AND 7) * 4)
+        X% = X% * 4 + ((A% DIV 16) AND 3)
+
+    The X% value is in "unpacked" pixel units (the reference
+    unpacks to 128 x 81 pixels like our atlas).
     """
     w_byte = T.sprite_width_lookup[sprite_id]
     h_byte = T.sprite_height_lookup[sprite_id]
     off_a = T.sprite_offset_a_lookup[sprite_id]
     off_b = T.sprite_offset_b_lookup[sprite_id]
 
-    # Width: top nibble of w_byte, raw bit 0 is the h-flip-invert.
-    # The plotter stores `this_sprite_width = w_byte & $F0` (i.e.
-    # width in 1/16-pixel units; divide by 16 for pixel count).
+    # Width/height: the BASIC extractor uses 1 + wwww, but the
+    # game's plot loop iterates exactly wwww pixels wide (see
+    # exile.6502:2406 where LSR-4 of this_sprite_width gives the
+    # column count). Use the game's convention.
     width = (w_byte >> 4) & 0x0F
-    hflip_default = bool(w_byte & 1)
-
-    # Height: top 5 bits of h_byte, bit 0 is the v-flip-invert.
-    # The plotter stores `this_sprite_height = h_byte & $F8` in
-    # 1/8-pixel units; divide by 8 for pixel count.
     height = (h_byte >> 3) & 0x1F
+    hflip_default = bool(w_byte & 1)
     vflip_default = bool(h_byte & 1)
-    height_raw = h_byte & 0xF8    # as stored by the plotter
 
-    # --- X: byte offset within an atlas row -----------------
-    # Reproduce lines 2213-2219: two ASL+ADC-#$00 (rotate-left-1
-    # each), mask with $1F.
-    a = off_a
-    a = ((a << 1) | ((a >> 7) & 1)) & 0xFF
-    a = ((a << 1) | ((a >> 7) & 1)) & 0xFF
-    byte_offset = a & 0x1F
-    # Sub-byte pixel X (bits 4-5 of the un-rotated off_a, per 2390).
-    extra_x = (off_a >> 4) & 0x03
-    pixel_x = byte_offset * 4 + extra_x
+    # Atlas Y from off_b:  (B / 8) OR ((B & 7) * 32).
+    pixel_y = (off_b >> 3) | ((off_b & 7) << 5)
 
-    # --- Y: char-row-interleaved address, see comment block -
-    # Plotter: A = this_sprite_height (raw, not shifted) if not
-    # V-flipped, else A = 0. The `v` bit from height_lookup inverts
-    # the default: for vflip_default=False we render the sprite
-    # data as stored; the address calc starts from height_raw.
-    start_a = 0 if vflip_default else height_raw
-    # CLC; ADC this_sprite_b; ADC #$00.  C enters as 0.
-    y = (start_a + off_b) & 0xFF
-    # Two ASL + ADC-#$00 pairs = rotate-left-by-2.
-    y = ((y << 1) | ((y >> 7) & 1)) & 0xFF
-    y = ((y << 1) | ((y >> 7) & 1)) & 0xFF
-    # Split: top 3 bits feed the LSB of the address, low 4 bits
-    # feed the MSB.
-    lsb_y = y & 0xE0                 # YYY * 32
-    msb_y = y & 0x0F                 # MSB contribution (this is
-                                     # the part ADC'd with
-                                     # HI(sprite_data))
-    # Full offset into sprite_data:
-    offset = msb_y * 256 + lsb_y + byte_offset
-    # Byte rows are 32 bytes wide in the atlas.
-    pixel_y = offset // ATLAS_BYTES_PER_ROW
+    # Atlas X from off_a: a composite.
+    x_intermediate = ((off_a >> 6) & 0x03) | ((off_a & 7) << 2)
+    pixel_x = x_intermediate * 4 + ((off_a >> 4) & 3)
 
     return SpriteGeometry(
         id=sprite_id,

@@ -36,23 +36,27 @@ WORLD_PX = TILE_PX * WORLD_TILES  # 2048
 def _sprite_pixels(square_sprite: int, square_orientation: int,
                    sx: int, sy: int,
                    atlas: np.ndarray):
-    """Return (rgb, mask) pair. `rgb` is an (h, w, 3) uint8 image of
-    the sprite's resolved object sprite. `mask` is an (h, w) bool
-    array: True where a pixel should be drawn (i.e. the sprite's
-    2-bit index is not 0, which is the slot reserved as
-    transparent in Exile's plotter).
+    """Return (rgb, mask, x_ofs, y_ofs). `rgb` is an (h, w, 3)
+    uint8 image of the sprite's resolved object sprite; `mask`
+    is the per-pixel draw mask. `x_ofs` and `y_ofs` are pixel
+    offsets WITHIN the tile at which the sprite should land,
+    computed via the game's setup_background_sprite_values_from_08_09
+    logic (exile.6502:5918).
     """
-    lookup = T.background_sprite_lookup[square_sprite & 0x3F]
+    sq = square_sprite & 0x3F
+    lookup = T.background_sprite_lookup[sq]
+    # Bit 7 of the lookup is NOT a flip for plotting — the game
+    # ANDs it off when writing this_object_sprite (exile.6502:6042).
+    # That bit is used only by the wall collision code at 6105.
     object_sprite = lookup & 0x7F
-    sprite_vflip_from_lookup = bool(lookup & 0x80)
 
     g = sprite_geometry(object_sprite)
     if g.width == 0 or g.height == 0:
-        return None, None
+        return None, None, 0, 0
 
     indices = decode_sprite(object_sprite, atlas)
     if indices.size == 0:
-        return None, None
+        return None, None, 0, 0
 
     colours = resolve_tile_colours(square_sprite, square_orientation, sx, sy)
     rgb = np.zeros((indices.shape[0], indices.shape[1], 3), dtype=np.uint8)
@@ -60,16 +64,44 @@ def _sprite_pixels(square_sprite: int, square_orientation: int,
         rgb[indices == idx] = rgbv
     mask = indices != 0
 
+    # Orientation decoding: bit 6 = V-flip, bit 7 = H-flip.
     hflip = bool(g.hflip_default) ^ bool(square_orientation & 0x80)
-    vflip = (bool(g.vflip_default) ^ sprite_vflip_from_lookup
-             ^ bool(square_orientation & 0x40))
+    vflip = bool(g.vflip_default) ^ bool(square_orientation & 0x40)
     if hflip:
         rgb = rgb[:, ::-1]
         mask = mask[:, ::-1]
     if vflip:
         rgb = rgb[::-1, :]
         mask = mask[::-1, :]
-    return rgb, mask
+
+    # Per-square Y offset: background_y_offset_lookup[sq] & $F0.
+    # If V-flipped, the game applies:
+    #   y_low = ((y_offset & $F0) + sprite_height_lookup[obj]) | $07 ^ $FF
+    y_offset_byte = T.background_y_offset_lookup[sq] & 0xF0
+    if square_orientation & 0x40:
+        # V-flip: ADC sprite_height_lookup ; ORA #$07 ; EOR #$FF
+        # (C into ADC is uncertain in the assembly; we take C=0.)
+        h_byte = T.sprite_height_lookup[object_sprite]
+        y_low = (y_offset_byte + h_byte) & 0xFF
+        y_low = (y_low | 0x07) ^ 0xFF
+    else:
+        y_low = y_offset_byte
+
+    # Per-square X offset: 0 if not H-flipped; else ($F2 - width_byte),
+    # using SBC with C=1 (standard SEC convention).
+    if square_orientation & 0x80:
+        w_byte = T.sprite_width_lookup[object_sprite]
+        x_low = (0xF2 - w_byte) & 0xFF
+    else:
+        x_low = 0
+
+    # Convert 256-scale fractional square position to pixel offset.
+    # 1 square = 8 pixels; y_low/x_low are unsigned fractions of a
+    # square (0..<1), yielding a pixel offset 0..7 within the tile.
+    x_ofs = x_low // 32
+    y_ofs = y_low // 32
+
+    return rgb, mask, x_ofs, y_ofs
 
 
 def render_world(verbose: bool = True) -> dict:
@@ -104,23 +136,29 @@ def render_world(verbose: bool = True) -> dict:
             }
 
             # Compose the object-sprite RGB into the world image.
-            rgb, mask = _sprite_pixels(tile.sprite, tile.orientation,
-                                       sx, sy, atlas)
+            rgb, mask, x_ofs, y_ofs = _sprite_pixels(
+                tile.sprite, tile.orientation, sx, sy, atlas)
             if rgb is None:
                 continue
 
-            # Anchor at (sx*TILE_PX, sy*TILE_PX) top-left. Clip the
-            # sprite if it extends past the world bounds.
-            px = sx * TILE_PX
-            py = sy * TILE_PX
+            # Anchor at (sx*TILE_PX + x_ofs, sy*TILE_PX + y_ofs).
+            px = sx * TILE_PX + x_ofs
+            py = sy * TILE_PX + y_ofs
             h, w = rgb.shape[:2]
-            h_eff = min(h, WORLD_PX - py)
-            w_eff = min(w, WORLD_PX - px)
-            if h_eff <= 0 or w_eff <= 0:
+            # Clip against world bounds.
+            src_x0 = max(0, -px)
+            src_y0 = max(0, -py)
+            dst_x0 = max(0, px)
+            dst_y0 = max(0, py)
+            dst_x1 = min(WORLD_PX, px + w)
+            dst_y1 = min(WORLD_PX, py + h)
+            if dst_x1 <= dst_x0 or dst_y1 <= dst_y0:
                 continue
-            sub_rgb = rgb[:h_eff, :w_eff]
-            sub_mask = mask[:h_eff, :w_eff]
-            world[py:py + h_eff, px:px + w_eff][sub_mask] = sub_rgb[sub_mask]
+            cw = dst_x1 - dst_x0
+            ch = dst_y1 - dst_y0
+            sub_rgb = rgb[src_y0:src_y0 + ch, src_x0:src_x0 + cw]
+            sub_mask = mask[src_y0:src_y0 + ch, src_x0:src_x0 + cw]
+            world[dst_y0:dst_y1, dst_x0:dst_x1][sub_mask] = sub_rgb[sub_mask]
 
         if verbose and (sy + 1) % 32 == 0:
             print(f"  row {sy + 1}/{WORLD_TILES}")
